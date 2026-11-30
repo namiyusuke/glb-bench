@@ -1,4 +1,4 @@
-node_modules/
-variants/
+/node_modules/
+/variants/
 models/*.glb
 .DS_Store

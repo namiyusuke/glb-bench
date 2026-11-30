@@ -35,6 +35,24 @@ node server.mjs
 
 ページを開くと DamagedHelmet が最初に選ばれます。
 
+## ブラウザですぐ試す（GitHub Pages版）
+
+インストールなしで試せる機能限定版を `docs/` に置いています（GitHub Pages で公開）。
+
+- 使える：パターン02〜04の比較（Draco / Meshopt / WebP のパース・初回描画・FPS・GPUメモリ）と、配信方法の `none` / `manual`（.gz を JS で解凍）
+- 使えない：配信方法の `gzip` / `br` と帯域制限（静的ホスティングではレスポンスヘッダーを切り替えられないため）。回線を絞るときは Chrome DevTools の Network タブ →「Throttling」を使ってください
+- 収録モデル：DamagedHelmet（記事で使用）、blob-300k（ジオメトリ支配のモデル）
+- three.js とデコーダは CDN（jsDelivr）から読み込みます
+
+`docs/` は次のコマンドで作り直せます。
+
+```bash
+node build-pages.mjs                  # DamagedHelmet と blob-300k を収録
+node build-pages.mjs DamagedHelmet    # モデルを指定する場合
+```
+
+DamagedHelmet: © 2016 ctxwing / theblueturtle_（[Khronos glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DamagedHelmet)）、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
 ## セットアップ
 
 ```bash

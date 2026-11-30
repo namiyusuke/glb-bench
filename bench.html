@@ -28,6 +28,8 @@
   .bar { display: inline-block; height: 6px; background: #2563eb88; vertical-align: middle; margin-left: 4px; border-radius: 2px; }
   .legend { font-size: 12px; color: var(--mut); margin-top: 10px; }
   .legend b { color: CanvasText; }
+  [hidden] { display: none !important; }
+  .note { border: 1px solid var(--bd); border-radius: 8px; padding: 8px 12px; margin: 0 0 16px; font-size: 13px; }
 </style>
 <script type="importmap">
 { "imports": { "three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/" } }
@@ -37,19 +39,26 @@
 <h1>GLB ロード／描画ベンチマーク</h1>
 <p class="lead">記事「WebGLで3Dモデルを早く読み込むには？」の計測用ページです。<br>
 パターン01（配信方法：gzip / br / JSで解凍）、パターン02（Draco）、パターン03（Meshopt）、パターン04（WebP / KTX2）が、ダウンロード・パース・初回描画・表示後の描画にそれぞれどれだけ効くかを計測します。</p>
+<div class="note" data-static hidden>
+  <b>GitHub Pages版（機能限定）</b>：静的ホスティングではレスポンスヘッダーを切り替えられないため、配信方法の gzip / br と帯域制限は使えません。
+  回線を絞りたいときは Chrome DevTools の Network タブ →「Throttling」を使ってください。
+  three.js とデコーダは CDN（jsDelivr）から読み込むため、「デコーダ」列は gzip 配信時の参考値です。
+  全機能はリポジトリを clone して <code>node server.mjs</code> で使えます。<br>
+  <small>DamagedHelmet: © 2016 ctxwing / theblueturtle_ (Khronos glTF-Sample-Assets), CC BY 4.0</small>
+</div>
 
 <div class="grid">
 <div>
   <fieldset><legend>モデル</legend><select id="model"></select></fieldset>
   <fieldset><legend>バリエーション</legend><div id="variants"></div></fieldset>
   <fieldset><legend>配信方法（パターン01）</legend>
-    <label><input type="checkbox" name="enc" value="none" checked> none <small>無圧縮</small></label>
-    <label><input type="checkbox" name="enc" value="gzip" checked> gzip <small>Content-Encoding（ブラウザが解凍）</small></label>
-    <label><input type="checkbox" name="enc" value="br" checked> br <small>Content-Encoding（ブラウザが解凍）</small></label>
+    <label><input type="checkbox" name="enc" value="none" checked> none <small id="noneDesc">無圧縮</small></label>
+    <label data-server><input type="checkbox" name="enc" value="gzip" checked> gzip <small>Content-Encoding（ブラウザが解凍）</small></label>
+    <label data-server><input type="checkbox" name="enc" value="br" checked> br <small>Content-Encoding（ブラウザが解凍）</small></label>
     <label><input type="checkbox" name="enc" value="manual" checked> manual <small>.gzをJSで解凍（代わりの手段）</small></label>
   </fieldset>
   <fieldset><legend>条件</legend>
-    <label>帯域制限 <input type="number" id="kbps" value="20000" min="0" step="1000"> kbps <small>0=無制限</small></label>
+    <label data-server>帯域制限 <input type="number" id="kbps" value="20000" min="0" step="1000"> kbps <small>0=無制限</small></label>
     <label>繰り返し回数 <input type="number" id="repeat" value="3" min="1" max="20"> 回 <small>中央値を採用</small></label>
     <label>描画計測時間 <input type="number" id="fpsSec" value="3" min="1" max="30"> 秒</label>
     <label>モデルの複製数 <input type="number" id="copies" value="1" min="1" max="400"> 個 <small>描画負荷を上げる</small></label>
@@ -94,6 +103,21 @@ const status = (t) => ($('#status').textContent = t);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 
+// GitHub Pages 版（build-pages.mjs が window.BENCH_STATIC を埋め込む）。
+// 静的ホスティングでは Content-Encoding と帯域を切り替えられないので、none / manual だけにする
+const STATIC = window.BENCH_STATIC ?? null;
+const LIB = STATIC ? STATIC.lib : '/three/';
+if (STATIC) {
+  document.querySelectorAll('[data-server]').forEach((el) => {
+    el.hidden = true;
+    const input = el.querySelector('input');
+    if (input?.type === 'checkbox') input.checked = false;
+    if (input?.type === 'number') input.value = 0;
+  });
+  document.querySelectorAll('[data-static]').forEach((el) => (el.hidden = false));
+  $('#noneDesc').textContent = 'GitHub Pagesの配信のまま';
+}
+
 // ---------- three.js 初期化 ----------
 const canvas = $('#c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -104,8 +128,8 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 const camera = new THREE.PerspectiveCamera(45, 800 / 500, 0.01, 1000);
 
-const draco = new DRACOLoader().setDecoderPath('/three/examples/jsm/libs/draco/gltf/');
-const ktx2 = new KTX2Loader().setTranscoderPath('/three/examples/jsm/libs/basis/').detectSupport(renderer);
+const draco = new DRACOLoader().setDecoderPath(LIB + 'examples/jsm/libs/draco/gltf/');
+const ktx2 = new KTX2Loader().setTranscoderPath(LIB + 'examples/jsm/libs/basis/').detectSupport(renderer);
 const loader = new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
 
 // GPUの処理完了を待つ（1pxを読み戻すと、それまでの描画が終わるまでブロックされる）
@@ -113,8 +137,8 @@ const px = new Uint8Array(4);
 const gpuSync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
 
 // ---------- UI ----------
-const models = await (await fetch('/api/models')).json();
-const decoderSize = await (await fetch('/api/decoders')).json();
+const models = await (await fetch(STATIC ? 'models.json' : '/api/models')).json();
+const decoderSize = await (await fetch(STATIC ? 'decoders.json' : '/api/decoders')).json();
 // バリエーションごとに必要なデコーダ
 const decoderOf = (id) => ({ draco: decoderSize.draco, meshopt: decoderSize.meshopt, ktx2: decoderSize.ktx2,
   'meshopt-ktx2': decoderSize.meshopt + decoderSize.ktx2 })[id] ?? 0;
@@ -136,7 +160,9 @@ status('準備OK。条件を選んで「計測開始」を押してください�
 
 // ---------- 1回分の計測 ----------
 async function measureOnce(model, variant, enc, opt) {
-  const url = `/variants/${model}/${variant}.glb?enc=${enc}&kbps=${opt.kbps}&r=${Math.random()}`;
+  const url = STATIC
+    ? `variants/${model}/${variant}.glb${enc === 'manual' ? '.gz' : ''}?r=${Math.random()}`
+    : `/variants/${model}/${variant}.glb?enc=${enc}&kbps=${opt.kbps}&r=${Math.random()}`;
   const r = {};
   const t0 = performance.now();
 
@@ -149,7 +175,10 @@ async function measureOnce(model, variant, enc, opt) {
   r.transfer = entry?.encodedBodySize || Number(res.headers.get('content-length')) || buf.byteLength;
 
   // 2) 手動解凍
-  if (enc === 'manual') {
+  // 先頭が gzip のマジックナンバー（1f 8b）のときだけ解凍する
+  // （サーバーが .gz に Content-Encoding を付けて、ブラウザが先に解凍してしまった場合の二重解凍を防ぐ）
+  const head = new Uint8Array(buf, 0, 2);
+  if (enc === 'manual' && head[0] === 0x1f && head[1] === 0x8b) {
     const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
     buf = await new Response(stream).arrayBuffer();
   }
@@ -287,7 +316,7 @@ $('#run').onclick = async () => {
         gpuMem: runs[0].gpuMem, tris: runs[0].tris, calls: runs[0].calls, ...render });
       renderTable();
     }
-    status(`完了（${model} / 帯域 ${opt.kbps ? opt.kbps + 'kbps' : '無制限'} / デコーダ配信 ${decoderSize.libEnc} / 複製 ${opt.copies} / ${repeat}回の中央値 / ${navigator.userAgent.match(/(Chrome|Firefox|Safari)\/[\d.]+/)?.[0] ?? ''}）`);
+    status(`完了（${model} / 帯域 ${STATIC ? 'DevToolsの設定' : opt.kbps ? opt.kbps + 'kbps' : '無制限'} / デコーダ配信 ${decoderSize.libEnc} / 複製 ${opt.copies} / ${repeat}回の中央値 / ${navigator.userAgent.match(/(Chrome|Firefox|Safari)\/[\d.]+/)?.[0] ?? ''}）`);
   } catch (e) { console.error(e); status('エラー: ' + e.message); }
   $('#run').disabled = false;
   $('#copyMd').disabled = $('#copyCsv').disabled = !rows.length;
