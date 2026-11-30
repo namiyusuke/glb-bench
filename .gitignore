@@ -1,0 +1,4 @@
+node_modules/
+variants/
+models/*.glb
+.DS_Store

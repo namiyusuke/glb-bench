@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>GLB ロード／描画ベンチマーク</title>
+<style>
+  :root { color-scheme: light dark; --bd: #8884; --mut: #888; }
+  body { font: 14px/1.6 system-ui, sans-serif; margin: 0; padding: 20px; max-width: 1400px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.lead { color: var(--mut); margin: 0 0 16px; }
+  .grid { display: grid; grid-template-columns: 340px 1fr; gap: 20px; align-items: start; }
+  fieldset { border: 1px solid var(--bd); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px; }
+  legend { font-weight: 600; padding: 0 4px; }
+  label { display: block; margin: 2px 0; }
+  label small { color: var(--mut); }
+  input[type=number] { width: 80px; }
+  button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--bd); cursor: pointer; }
+  button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+  button:disabled { opacity: .5; cursor: default; }
+  canvas { width: 100%; max-width: 800px; aspect-ratio: 16/10; border: 1px solid var(--bd); border-radius: 8px; display: block; }
+  #status { margin: 8px 0; font-family: ui-monospace, monospace; font-size: 12px; color: var(--mut); min-height: 1.6em; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; margin-top: 12px; }
+  th, td { border-bottom: 1px solid var(--bd); padding: 4px 8px; text-align: right; white-space: nowrap; }
+  th { position: sticky; top: 0; background: Canvas; font-weight: 600; }
+  td:nth-child(-n+2), th:nth-child(-n+2) { text-align: left; }
+  th .u { font-weight: 400; color: var(--mut); display: block; font-size: 11px; }
+  tr.group td { border-top: 2px solid var(--bd); }
+  .bar { display: inline-block; height: 6px; background: #2563eb88; vertical-align: middle; margin-left: 4px; border-radius: 2px; }
+  .legend { font-size: 12px; color: var(--mut); margin-top: 10px; }
+  .legend b { color: CanvasText; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<h1>GLB ロード／描画ベンチマーク</h1>
+<p class="lead">記事「WebGLで3Dモデルを早く読み込むには？」の計測用ページです。<br>
+パターン01（配信方法：gzip / br / JSで解凍）、パターン02（Draco）、パターン03（Meshopt）、パターン04（WebP / KTX2）が、ダウンロード・パース・初回描画・表示後の描画にそれぞれどれだけ効くかを計測します。</p>
+
+<div class="grid">
+<div>
+  <fieldset><legend>モデル</legend><select id="model"></select></fieldset>
+  <fieldset><legend>バリエーション</legend><div id="variants"></div></fieldset>
+  <fieldset><legend>配信方法（パターン01）</legend>
+    <label><input type="checkbox" name="enc" value="none" checked> none <small>無圧縮</small></label>
+    <label><input type="checkbox" name="enc" value="gzip" checked> gzip <small>Content-Encoding（ブラウザが解凍）</small></label>
+    <label><input type="checkbox" name="enc" value="br" checked> br <small>Content-Encoding（ブラウザが解凍）</small></label>
+    <label><input type="checkbox" name="enc" value="manual" checked> manual <small>.gzをJSで解凍（代わりの手段）</small></label>
+  </fieldset>
+  <fieldset><legend>条件</legend>
+    <label>帯域制限 <input type="number" id="kbps" value="20000" min="0" step="1000"> kbps <small>0=無制限</small></label>
+    <label>繰り返し回数 <input type="number" id="repeat" value="3" min="1" max="20"> 回 <small>中央値を採用</small></label>
+    <label>描画計測時間 <input type="number" id="fpsSec" value="3" min="1" max="30"> 秒</label>
+    <label>モデルの複製数 <input type="number" id="copies" value="1" min="1" max="400"> 個 <small>描画負荷を上げる</small></label>
+    <label><input type="checkbox" id="warmup" checked> ウォームアップ <small>デコーダ初期化を除外</small></label>
+  </fieldset>
+  <button class="primary" id="run">計測開始</button>
+  <button id="copyMd" disabled>Markdownでコピー</button>
+  <button id="copyCsv" disabled>CSVでコピー</button>
+</div>
+
+<div>
+  <canvas id="c"></canvas>
+  <div id="status">準備中…</div>
+  <div style="overflow-x:auto"><table id="result"></table></div>
+  <div class="legend">
+    <b>読み方：</b>
+    <b>転送</b>=実際にネットワークを流れたサイズ ／
+    <b>DL</b>=ダウンロード完了まで（Content-Encodingの解凍もここに含まれる） ／
+    <b>解凍</b>=JSでの手動解凍 ／
+    <b>パース</b>=GLTFLoaderの解析（Draco/Meshoptのデコード、KTX2のトランスコード、画像のデコードを含む） ／
+    <b>初回描画</b>=シェーダのコンパイルとGPUへの転送 ／
+    <b>表示まで</b>=ここまでの合計 ／
+    <b>デコーダ</b>=Draco / Meshopt / KTX2 のデコーダの転送サイズ（サーバーの配信設定での値。1ページで一度だけ読み込まれる） ／
+    <b>得した量</b>=（同じ配信方法の raw の転送 − この転送）− デコーダ。記事パターン02の計算式 ／
+    <b>GPUメモリ</b>=ジオメトリとテクスチャの推定値 ／
+    <b>フレーム(sync)</b>=1フレームの描画にかかる実時間（GPUの完了を待って計測） ／
+    <b>FPS</b>=requestAnimationFrameでの実測（モニタのリフレッシュレートが上限）
+  </div>
+</div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const $ = (s) => document.querySelector(s);
+const status = (t) => ($('#status').textContent = t);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
+
+// ---------- three.js 初期化 ----------
+const canvas = $('#c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(1); // 環境差を減らすため固定
+renderer.setSize(800, 500, false);
+const gl = renderer.getContext();
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(45, 800 / 500, 0.01, 1000);
+
+const draco = new DRACOLoader().setDecoderPath('/three/examples/jsm/libs/draco/gltf/');
+const ktx2 = new KTX2Loader().setTranscoderPath('/three/examples/jsm/libs/basis/').detectSupport(renderer);
+const loader = new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+
+// GPUの処理完了を待つ（1pxを読み戻すと、それまでの描画が終わるまでブロックされる）
+const px = new Uint8Array(4);
+const gpuSync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+
+// ---------- UI ----------
+const models = await (await fetch('/api/models')).json();
+const decoderSize = await (await fetch('/api/decoders')).json();
+// バリエーションごとに必要なデコーダ
+const decoderOf = (id) => ({ draco: decoderSize.draco, meshopt: decoderSize.meshopt, ktx2: decoderSize.ktx2,
+  'meshopt-ktx2': decoderSize.meshopt + decoderSize.ktx2 })[id] ?? 0;
+// 記事のパターン番号
+const patternOf = (id) => ({ raw: '基準', webp: 'パターン04', draco: 'パターン02', meshopt: 'パターン03',
+  ktx2: 'パターン04', 'meshopt-ktx2': 'パターン03＋04' })[id] ?? '';
+if (!models.length) { status('variants/ が空です。先に node generate.mjs <model.glb> を実行してください。'); throw 0; }
+$('#model').innerHTML = models.map((m, i) => `<option value="${i}">${m.model}${m.model === 'DamagedHelmet' ? '（記事で使用）' : ''}</option>`).join('');
+// 記事と同じ DamagedHelmet があれば最初に選んでおく
+const helmet = models.findIndex((m) => m.model === 'DamagedHelmet');
+if (helmet >= 0) $('#model').value = helmet;
+const renderVariants = () => {
+  const m = models[$('#model').value];
+  $('#variants').innerHTML = m.variants.map((v) =>
+    `<label><input type="checkbox" name="v" value="${v.id}" checked> ${v.id} <small>${patternOf(v.id)}：${v.desc}<br>${kb(v.raw)} / gz ${kb(v.gzip)} / br ${kb(v.br)}</small></label>`).join('');
+};
+$('#model').onchange = renderVariants; renderVariants();
+status('準備OK。条件を選んで「計測開始」を押してください。');
+
+// ---------- 1回分の計測 ----------
+async function measureOnce(model, variant, enc, opt) {
+  const url = `/variants/${model}/${variant}.glb?enc=${enc}&kbps=${opt.kbps}&r=${Math.random()}`;
+  const r = {};
+  const t0 = performance.now();
+
+  // 1) ダウンロード
+  const res = await fetch(url, { cache: 'no-store' });
+  let buf = await res.arrayBuffer();
+  const t1 = performance.now();
+  r.dl = t1 - t0;
+  const entry = performance.getEntriesByName(new URL(url, location.href).href).pop();
+  r.transfer = entry?.encodedBodySize || Number(res.headers.get('content-length')) || buf.byteLength;
+
+  // 2) 手動解凍
+  if (enc === 'manual') {
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+    buf = await new Response(stream).arrayBuffer();
+  }
+  const t2 = performance.now();
+  r.decomp = t2 - t1;
+
+  // 3) パース
+  const gltf = await loader.parseAsync(buf, '');
+  const t3 = performance.now();
+  r.parse = t3 - t2;
+
+  // 4) 初回描画（シェーダのコンパイルとGPUへの転送を含む）
+  const scene = buildScene(gltf.scene, opt.copies);
+  await renderer.compileAsync(scene, camera);
+  renderer.render(scene, camera);
+  gpuSync();
+  const t4 = performance.now();
+  r.first = t4 - t3;
+  r.total = t4 - t0;
+
+  r.gpuMem = estimateGpuMemory(gltf.scene);
+  r.tris = renderer.info.render.triangles;
+  r.calls = renderer.info.render.calls;
+  return { r, scene };
+}
+
+// 表示後の描画計測
+async function measureRender(scene, sec) {
+  // sync版: 1フレームずつGPUの完了を待って時間を計る
+  const syncTimes = [];
+  const tEnd = performance.now() + sec * 500;
+  let a = 0;
+  while (performance.now() < tEnd) {
+    scene.rotation.y = (a += 0.01);
+    const s = performance.now();
+    renderer.render(scene, camera); gpuSync();
+    syncTimes.push(performance.now() - s);
+    await sleep(0);
+  }
+  // rAF版: 普段どおりのループでFPSを計る
+  let frames = 0; const s = performance.now();
+  while (performance.now() - s < sec * 500) {
+    scene.rotation.y = (a += 0.01);
+    renderer.render(scene, camera);
+    await nextFrame(); frames++;
+  }
+  return { frameSync: median(syncTimes), fps: frames / ((performance.now() - s) / 1000) };
+}
+
+function buildScene(root, copies) {
+  const scene = new THREE.Scene();
+  scene.environment = envTex;
+  scene.background = new THREE.Color(0x222222);
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3()).length() || 1;
+  const center = box.getCenter(new THREE.Vector3());
+  const n = Math.ceil(Math.sqrt(copies));
+  const group = new THREE.Group();
+  for (let i = 0; i < copies; i++) {
+    const o = i === 0 ? root : root.clone(); // clone はジオメトリ・マテリアルを共有する
+    o.position.set((i % n - (n - 1) / 2) * size, (Math.floor(i / n) - (n - 1) / 2) * size, 0).sub(center);
+    group.add(o);
+  }
+  scene.add(group);
+  const dist = size * n * 1.1;
+  camera.position.set(0, 0, dist); camera.near = dist / 100; camera.far = dist * 10;
+  camera.lookAt(0, 0, 0); camera.updateProjectionMatrix();
+  return scene;
+}
+
+function estimateGpuMemory(root) {
+  const geos = new Set(), texs = new Set();
+  root.traverse((o) => {
+    if (o.geometry) geos.add(o.geometry);
+    if (o.material) for (const m of [].concat(o.material))
+      for (const v of Object.values(m)) if (v?.isTexture) texs.add(v);
+  });
+  let bytes = 0;
+  for (const g of geos) {
+    for (const a of Object.values(g.attributes)) bytes += a.array.byteLength;
+    if (g.index) bytes += g.index.array.byteLength;
+  }
+  for (const t of texs) {
+    if (t.isCompressedTexture) bytes += t.mipmaps.reduce((s, m) => s + m.data.byteLength, 0);
+    else { const img = t.image; if (img) bytes += img.width * img.height * 4 * (t.generateMipmaps ? 4 / 3 : 1); }
+  }
+  return bytes;
+}
+
+function disposeScene(scene) {
+  scene.traverse((o) => {
+    o.geometry?.dispose();
+    if (o.material) for (const m of [].concat(o.material)) {
+      for (const v of Object.values(m)) if (v?.isTexture) { v.source?.data?.close?.(); v.dispose(); }
+      m.dispose();
+    }
+  });
+  renderer.renderLists.dispose();
+}
+
+// ---------- 実行 ----------
+let rows = [];
+$('#run').onclick = async () => {
+  const model = models[$('#model').value].model;
+  const vs = [...document.querySelectorAll('input[name=v]:checked')].map((e) => e.value);
+  const encs = [...document.querySelectorAll('input[name=enc]:checked')].map((e) => e.value);
+  const opt = { kbps: +$('#kbps').value, copies: +$('#copies').value };
+  const repeat = +$('#repeat').value, fpsSec = +$('#fpsSec').value;
+  if (!vs.length || !encs.length) return status('バリエーションと配信方法を1つ以上選んでください');
+  $('#run').disabled = true; rows = []; renderTable();
+
+  try {
+    if ($('#warmup').checked) {
+      for (const v of vs) {
+        status(`ウォームアップ: ${v}`);
+        const { scene } = await measureOnce(model, v, 'none', { ...opt, kbps: 0 });
+        disposeScene(scene);
+      }
+    }
+    for (const v of vs) for (const enc of encs) {
+      const runs = [];
+      let render;
+      for (let i = 0; i < repeat; i++) {
+        status(`${v} / ${enc} … ${i + 1}/${repeat}`);
+        performance.clearResourceTimings();
+        const { r, scene } = await measureOnce(model, v, enc, opt);
+        if (i === repeat - 1) { status(`${v} / ${enc} … 描画計測中`); render = await measureRender(scene, fpsSec); }
+        disposeScene(scene);
+        runs.push(r);
+        await sleep(100);
+      }
+      const med = (k) => median(runs.map((x) => x[k]));
+      rows.push({ variant: v, enc, transfer: med('transfer'), dl: med('dl'), decomp: med('decomp'),
+        parse: med('parse'), first: med('first'), total: med('total'),
+        gpuMem: runs[0].gpuMem, tris: runs[0].tris, calls: runs[0].calls, ...render });
+      renderTable();
+    }
+    status(`完了（${model} / 帯域 ${opt.kbps ? opt.kbps + 'kbps' : '無制限'} / デコーダ配信 ${decoderSize.libEnc} / 複製 ${opt.copies} / ${repeat}回の中央値 / ${navigator.userAgent.match(/(Chrome|Firefox|Safari)\/[\d.]+/)?.[0] ?? ''}）`);
+  } catch (e) { console.error(e); status('エラー: ' + e.message); }
+  $('#run').disabled = false;
+  $('#copyMd').disabled = $('#copyCsv').disabled = !rows.length;
+};
+
+const cols = [
+  ['variant', 'バリエーション', ''], ['enc', '配信', ''],
+  ['transfer', '転送', 'KB', (v) => (v / 1024).toFixed(0)],
+  ['decoder', 'デコーダ', 'KB', (v) => (v ? (v / 1024).toFixed(1) : '—')],
+  ['saved', '得した量', 'KB', (v) => (v == null ? '—' : (v > 0 ? '+' : '') + (v / 1024).toFixed(0))],
+  ['dl', 'DL', 'ms', ms], ['decomp', '解凍', 'ms', ms], ['parse', 'パース', 'ms', ms],
+  ['first', '初回描画', 'ms', ms], ['total', '表示まで', 'ms', ms],
+  ['gpuMem', 'GPUメモリ', 'MB', (v) => (v / 1048576).toFixed(1)],
+  ['tris', '三角形', '', (v) => v.toLocaleString()], ['calls', 'ドローコール', ''],
+  ['frameSync', 'フレーム(sync)', 'ms', (v) => v.toFixed(2)], ['fps', 'FPS', '', (v) => v.toFixed(0)],
+];
+const barCols = new Set(['transfer', 'total', 'gpuMem']);
+function renderTable() {
+  // 得した量 = （同じ配信方法の raw の転送 − この転送）− デコーダの転送
+  for (const r of rows) {
+    r.decoder = decoderOf(r.variant);
+    const base = rows.find((x) => x.variant === 'raw' && x.enc === r.enc);
+    r.saved = base && r.variant !== 'raw' ? base.transfer - r.transfer - r.decoder : null;
+  }
+  const max = Object.fromEntries([...barCols].map((k) => [k, Math.max(...rows.map((r) => r[k]), 1)]));
+  $('#result').innerHTML = `<tr>${cols.map(([, h, u]) => `<th>${h}<span class="u">${u}&nbsp;</span></th>`).join('')}</tr>` +
+    rows.map((r, i) => `<tr class="${i && rows[i - 1].variant !== r.variant ? 'group' : ''}">${cols.map(([k, , , f]) => {
+      const val = f ? f(r[k]) : r[k];
+      const bar = barCols.has(k) ? `<span class="bar" style="width:${(r[k] / max[k] * 60).toFixed(0)}px"></span>` : '';
+      return `<td>${val}${bar}</td>`;
+    }).join('')}</tr>`).join('');
+}
+const fmtRow = (r) => cols.map(([k, , , f]) => (f ? f(r[k]) : r[k]));
+$('#copyMd').onclick = () => copy(
+  `| ${cols.map(([, h, u]) => h + (u ? `(${u})` : '')).join(' | ')} |\n|${cols.map(() => '---').join('|')}|\n` +
+  rows.map((r) => `| ${fmtRow(r).join(' | ')} |`).join('\n') + `\n\n${$('#status').textContent}`);
+$('#copyCsv').onclick = () => copy(
+  [cols.map(([, h, u]) => h + (u ? `(${u})` : '')).join(','), ...rows.map((r) => fmtRow(r).join(','))].join('\n'));
+async function copy(t) { await navigator.clipboard.writeText(t); status('コピーしました'); }
+
+function median(a) { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+function ms(v) { return v.toFixed(0); }
+function kb(n) { return (n / 1024).toFixed(0) + 'KB'; }
+</script>
+</body>
+</html>
