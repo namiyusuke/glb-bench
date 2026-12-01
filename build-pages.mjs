@@ -20,7 +20,7 @@ mkdirSync(out, { recursive: true });
 // 1) ページ本体：importmap を CDN に向け、静的モードのフラグを埋め込む
 let html = readFileSync('bench.html', 'utf8').replaceAll('"/three/', `"${lib}`);
 html = html.replace('<script type="importmap">',
-  `<script>window.BENCH_STATIC = { lib: ${JSON.stringify(lib)} };</script>\n<script type="importmap">`);
+  `<script>window.BENCH_CONFIG = { mode: "pages", lib: ${JSON.stringify(lib)} };</script>\n<script type="importmap">`);
 writeFileSync(join(out, 'index.html'), html);
 
 // 2) モデル：.glb（none 用）と .glb.gz（manual 用）だけコピーする

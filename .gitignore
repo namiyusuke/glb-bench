@@ -2,3 +2,4 @@
 /variants/
 models/*.glb
 .DS_Store
+/dist-xserver/

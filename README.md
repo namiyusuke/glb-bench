@@ -53,6 +53,23 @@ node build-pages.mjs DamagedHelmet    # モデルを指定する場合
 
 DamagedHelmet: © 2016 ctxwing / theblueturtle_（[Khronos glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DamagedHelmet)）、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
+## レンタルサーバーに置く（Xserver など、Apache + PHP）
+
+`node server.mjs` と同じく全機能（配信方法 none / gzip / br / manual と帯域制限）が使えます。
+配信の切り替えは `glb.php` が担当し、three.js とデコーダもそのサーバーから配信するので、
+サーバーの設定で `.js` / `.wasm` が圧縮されるかも計測に反映されます。
+
+```bash
+node build-xserver.mjs                # → dist-xserver/（DamagedHelmet と blob-300k を収録）
+```
+
+`dist-xserver/` の**中身**を、FTP などで公開フォルダ（例：`public_html/glb-bench/`）にアップロードしてください。
+`.htaccess`（ドットで始まるファイル）も忘れずに含めます。
+
+- `.htaccess` で `.js` / `.wasm` を gzip 配信にしています。記事パターン02の「.wasm が無圧縮で配信されるケース」と比べたいときは、`<IfModule mod_deflate.c>` のブロックをコメントアウトしてください
+- 帯域制限は PHP で 50ms ごとに分割して送る方式です。サーバー側でレスポンスが溜め込まれると効かないので、DL時間が想定より短いときは Chrome DevTools の「Throttling」を併用してください
+- 元にしたファイルは `xserver/`（`glb.php` と `.htaccess`）にあります
+
 ## セットアップ
 
 ```bash

@@ -39,7 +39,7 @@
 <h1>GLB ロード／描画ベンチマーク</h1>
 <p class="lead">記事「WebGLで3Dモデルを早く読み込むには？」の計測用ページです。<br>
 パターン01（配信方法：gzip / br / JSで解凍）、パターン02（Draco）、パターン03（Meshopt）、パターン04（WebP / KTX2）が、ダウンロード・パース・初回描画・表示後の描画にそれぞれどれだけ効くかを計測します。</p>
-<div class="note" data-static hidden>
+<div class="note" data-pages hidden>
   <b>GitHub Pages版（機能限定）</b>：静的ホスティングではレスポンスヘッダーを切り替えられないため、配信方法の gzip / br と帯域制限は使えません。
   回線を絞りたいときは Chrome DevTools の Network タブ →「Throttling」を使ってください。
   three.js とデコーダは CDN（jsDelivr）から読み込むため、「デコーダ」列は gzip 配信時の参考値です。
@@ -103,18 +103,27 @@ const status = (t) => ($('#status').textContent = t);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 
-// GitHub Pages 版（build-pages.mjs が window.BENCH_STATIC を埋め込む）。
-// 静的ホスティングでは Content-Encoding と帯域を切り替えられないので、none / manual だけにする
-const STATIC = window.BENCH_STATIC ?? null;
-const LIB = STATIC ? STATIC.lib : '/three/';
-if (STATIC) {
+// 配信先ごとの設定。build-pages.mjs / build-xserver.mjs が window.BENCH_CONFIG を埋め込む。
+// 無ければ node server.mjs で動かしている
+//   node    : server.mjs が ?enc= と ?kbps= を処理する（全機能）
+//   xserver : glb.php が同じ処理をする（全機能）
+//   pages   : GitHub Pages。ヘッダーを切り替えられないので none / manual だけ
+const CONFIG = window.BENCH_CONFIG ?? { mode: 'node', lib: '/three/' };
+const LIB = CONFIG.lib;
+const glbUrl = (model, variant, enc, kbps) => {
+  const r = Math.random();
+  if (CONFIG.mode === 'pages') return `variants/${model}/${variant}.glb${enc === 'manual' ? '.gz' : ''}?r=${r}`;
+  if (CONFIG.mode === 'xserver') return `glb.php?f=${model}/${variant}.glb&enc=${enc}&kbps=${kbps}&r=${r}`;
+  return `/variants/${model}/${variant}.glb?enc=${enc}&kbps=${kbps}&r=${r}`;
+};
+if (CONFIG.mode === 'pages') {
   document.querySelectorAll('[data-server]').forEach((el) => {
     el.hidden = true;
     const input = el.querySelector('input');
     if (input?.type === 'checkbox') input.checked = false;
     if (input?.type === 'number') input.value = 0;
   });
-  document.querySelectorAll('[data-static]').forEach((el) => (el.hidden = false));
+  document.querySelectorAll('[data-pages]').forEach((el) => (el.hidden = false));
   $('#noneDesc').textContent = 'GitHub Pagesの配信のまま';
 }
 
@@ -137,8 +146,8 @@ const px = new Uint8Array(4);
 const gpuSync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
 
 // ---------- UI ----------
-const models = await (await fetch(STATIC ? 'models.json' : '/api/models')).json();
-const decoderSize = await (await fetch(STATIC ? 'decoders.json' : '/api/decoders')).json();
+const models = await (await fetch(CONFIG.mode === 'node' ? '/api/models' : 'models.json')).json();
+const decoderSize = await (await fetch(CONFIG.mode === 'node' ? '/api/decoders' : 'decoders.json')).json();
 // バリエーションごとに必要なデコーダ
 const decoderOf = (id) => ({ draco: decoderSize.draco, meshopt: decoderSize.meshopt, ktx2: decoderSize.ktx2,
   'meshopt-ktx2': decoderSize.meshopt + decoderSize.ktx2 })[id] ?? 0;
@@ -160,9 +169,7 @@ status('準備OK。条件を選んで「計測開始」を押してください�
 
 // ---------- 1回分の計測 ----------
 async function measureOnce(model, variant, enc, opt) {
-  const url = STATIC
-    ? `variants/${model}/${variant}.glb${enc === 'manual' ? '.gz' : ''}?r=${Math.random()}`
-    : `/variants/${model}/${variant}.glb?enc=${enc}&kbps=${opt.kbps}&r=${Math.random()}`;
+  const url = glbUrl(model, variant, enc, opt.kbps);
   const r = {};
   const t0 = performance.now();
 
@@ -256,11 +263,15 @@ function estimateGpuMemory(root) {
     if (o.material) for (const m of [].concat(o.material))
       for (const v of Object.values(m)) if (v?.isTexture) texs.add(v);
   });
-  let bytes = 0;
+  // インターリーブ（位置・法線・UVを1つのバッファにまとめた形式）では、複数の属性が同じ配列を指すので、
+  // 配列単位で1回だけ数える
+  const arrays = new Set();
   for (const g of geos) {
-    for (const a of Object.values(g.attributes)) bytes += a.array.byteLength;
-    if (g.index) bytes += g.index.array.byteLength;
+    for (const a of Object.values(g.attributes)) arrays.add(a.isInterleavedBufferAttribute ? a.data.array : a.array);
+    if (g.index) arrays.add(g.index.array);
   }
+  let bytes = 0;
+  for (const arr of arrays) bytes += arr.byteLength;
   for (const t of texs) {
     if (t.isCompressedTexture) bytes += t.mipmaps.reduce((s, m) => s + m.data.byteLength, 0);
     else { const img = t.image; if (img) bytes += img.width * img.height * 4 * (t.generateMipmaps ? 4 / 3 : 1); }
@@ -316,7 +327,7 @@ $('#run').onclick = async () => {
         gpuMem: runs[0].gpuMem, tris: runs[0].tris, calls: runs[0].calls, ...render });
       renderTable();
     }
-    status(`完了（${model} / 帯域 ${STATIC ? 'DevToolsの設定' : opt.kbps ? opt.kbps + 'kbps' : '無制限'} / デコーダ配信 ${decoderSize.libEnc} / 複製 ${opt.copies} / ${repeat}回の中央値 / ${navigator.userAgent.match(/(Chrome|Firefox|Safari)\/[\d.]+/)?.[0] ?? ''}）`);
+    status(`完了（${model} / 帯域 ${CONFIG.mode === 'pages' ? 'DevToolsの設定' : opt.kbps ? opt.kbps + 'kbps' : '無制限'} / デコーダ配信 ${decoderSize.libEnc} / 複製 ${opt.copies} / ${repeat}回の中央値 / ${navigator.userAgent.match(/(Chrome|Firefox|Safari)\/[\d.]+/)?.[0] ?? ''}）`);
   } catch (e) { console.error(e); status('エラー: ' + e.message); }
   $('#run').disabled = false;
   $('#copyMd').disabled = $('#copyCsv').disabled = !rows.length;

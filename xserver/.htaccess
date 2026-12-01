@@ -1,0 +1,18 @@
+# GLB ベンチマーク（Xserver 用）
+
+# MIME タイプ（未設定だと .wasm が application/octet-stream になり、ストリーミングコンパイルが効かない）
+AddType model/gltf-binary .glb
+AddType application/wasm .wasm
+AddType text/javascript .js .mjs
+
+# three.js とデコーダ（.js / .wasm）を gzip で配信する
+# 記事「パターン02」の「.wasm が圧縮されずに配信されているケース」を避けるための設定。
+# 無圧縮の場合と比べたいときは、この <IfModule> ブロックをコメントアウトしてください
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/javascript application/javascript application/wasm application/json
+</IfModule>
+
+# variants/ の .gz / .br は glb.php 経由で配信する（直接開かれても Content-Encoding を付けない）
+<IfModule mod_mime.c>
+  RemoveEncoding .gz .br
+</IfModule>
